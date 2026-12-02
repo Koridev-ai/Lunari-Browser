@@ -53,8 +53,7 @@ class MainActivity : Activity() {
     private var customCallback: WebChromeClient.CustomViewCallback? = null
 
     companion object {
-        private const val HOME = "https://search.brave.com"
-        private const val SEARCH = "https://search.brave.com/search?q="
+        private const val HOME_PREFIX = "file:///android_asset/home.html"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,7 +63,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         buildUi()
         configureWebView()
-        webView.loadUrl(intent?.dataString ?: HOME)
+        webView.loadUrl(intent?.dataString ?: homeUrl())
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -138,7 +137,7 @@ class MainActivity : Activity() {
         bottom.addView(barButton("›") { if (webView.canGoForward()) webView.goForward() }, cell())
         bottom.addView(barButton("↻") { webView.reload() }, cell())
         bottom.addView(shield, cell())
-        bottom.addView(barButton("☰") { showIconPicker() }, cell())
+        bottom.addView(barButton("☰") { showMenu() }, cell())
         root.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP))
 
         setContentView(root)
@@ -187,11 +186,11 @@ class MainActivity : Activity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 blockedCount.set(0)
                 updateShield()
-                if (url != null && !urlBar.hasFocus()) urlBar.setText(url)
+                showUrl(url)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (url != null && !urlBar.hasFocus()) urlBar.setText(url)
+                showUrl(url)
                 if (view == null || url == null || !AdBlocker.enabled) return
                 view.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
                 val host = Uri.parse(url).host ?: ""
@@ -241,12 +240,59 @@ class MainActivity : Activity() {
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") -> t
             !t.contains(' ') && t.contains('.') -> "https://$t"
-            else -> SEARCH + URLEncoder.encode(t, "UTF-8")
+            else -> SearchEngines.current(this).url + URLEncoder.encode(t, "UTF-8")
         }
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(urlBar.windowToken, 0)
         root.requestFocus()
         webView.loadUrl(url)
+    }
+
+    private fun homeUrl(): String {
+        val engine = SearchEngines.current(this)
+        val color = IconManager.current(this).color and 0xFFFFFF
+        return HOME_PREFIX + "?e=" + engine.id + "&c=" + String.format("%06X", color)
+    }
+
+    private fun refreshHome() {
+        if (webView.url?.startsWith(HOME_PREFIX) == true) webView.loadUrl(homeUrl())
+    }
+
+    private fun showUrl(url: String?) {
+        if (url == null || urlBar.hasFocus()) return
+        urlBar.setText(if (url.startsWith(HOME_PREFIX)) "" else url)
+    }
+
+    private fun showMenu() {
+        val engine = SearchEngines.current(this)
+        val items = arrayOf("Inicio", "Buscador: ${engine.name}", "Color del icono")
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Lunari ✦")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> webView.loadUrl(homeUrl())
+                    1 -> showEnginePicker()
+                    2 -> showIconPicker()
+                }
+            }
+            .show()
+    }
+
+    private fun showEnginePicker() {
+        val options = SearchEngines.options
+        val current = SearchEngines.current(this)
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Buscador")
+            .setSingleChoiceItems(
+                options.map { it.name }.toTypedArray(),
+                options.indexOf(current)
+            ) { dialog, which ->
+                SearchEngines.select(this, options[which])
+                refreshHome()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
     }
 
     private fun showIconPicker() {
@@ -270,6 +316,7 @@ class MainActivity : Activity() {
                 }
                 setOnClickListener {
                     IconManager.select(this@MainActivity, option)
+                    refreshHome()
                     Toast.makeText(
                         this@MainActivity,
                         "Icono ${option.name.lowercase()} ✦",
