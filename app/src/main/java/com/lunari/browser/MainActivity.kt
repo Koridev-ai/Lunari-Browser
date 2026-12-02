@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +16,9 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -43,12 +47,16 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val blockedCount = AtomicInteger(0)
     private var lastHost: String? = null
+    private var inYoutube = false
 
     private lateinit var root: LinearLayout
     private lateinit var webView: WebView
     private lateinit var urlBar: EditText
     private lateinit var progress: ProgressBar
     private lateinit var shield: TextView
+    private lateinit var topBar: LinearLayout
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var barHandle: FrameLayout
 
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
@@ -98,6 +106,25 @@ class MainActivity : Activity() {
               else document.addEventListener('DOMContentLoaded', start);
             })();
         """.trimIndent()
+    }
+
+    private fun isYoutube(url: String?): Boolean {
+        val host = Uri.parse(url ?: return false).host ?: return false
+        return host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    private fun setBars(visible: Boolean) {
+        val state = if (visible) View.VISIBLE else View.GONE
+        topBar.visibility = state
+        bottomBar.visibility = state
+    }
+
+    private fun updateYoutubeMode(url: String?) {
+        val youtube = isYoutube(url)
+        if (youtube == inYoutube) return
+        inYoutube = youtube
+        barHandle.visibility = if (youtube) View.VISIBLE else View.GONE
+        setBars(!youtube)
     }
 
     private fun recordVisit(url: String) {
@@ -184,6 +211,7 @@ class MainActivity : Activity() {
         top.addView(urlBar, LinearLayout.LayoutParams(0, WRAP, 1f))
         top.addView(barButton("➜") { navigate(urlBar.text.toString()) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
+        topBar = top
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -192,7 +220,24 @@ class MainActivity : Activity() {
         root.addView(progress, LinearLayout.LayoutParams(MATCH, dp(3)))
 
         webView = WebView(this)
-        root.addView(webView, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        barHandle = FrameLayout(this).apply {
+            visibility = View.GONE
+            setOnClickListener { setBars(topBar.visibility != View.VISIBLE) }
+            val pill = View(context).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#99808080"))
+                    cornerRadius = dp(2).toFloat()
+                }
+            }
+            addView(pill, FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER))
+        }
+
+        val webFrame = FrameLayout(this).apply {
+            addView(webView, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(barHandle, FrameLayout.LayoutParams(dp(64), dp(24), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        }
+        root.addView(webFrame, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -208,6 +253,7 @@ class MainActivity : Activity() {
         bottom.addView(shield, cell())
         bottom.addView(barButton("☰") { showMenu() }, cell())
         root.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP))
+        bottomBar = bottom
 
         setContentView(root)
     }
@@ -257,6 +303,11 @@ class MainActivity : Activity() {
                 blockedCount.set(0)
                 updateShield()
                 showUrl(url)
+                updateYoutubeMode(url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                updateYoutubeMode(url)
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
@@ -301,6 +352,7 @@ class MainActivity : Activity() {
                 customCallback = callback
                 (window.decorView as FrameLayout).addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
                 root.visibility = View.GONE
+                setFullscreen(true)
             }
 
             override fun onHideCustomView() {
@@ -316,6 +368,46 @@ class MainActivity : Activity() {
         customCallback?.onCustomViewHidden()
         customCallback = null
         root.visibility = View.VISIBLE
+        setFullscreen(false)
+    }
+
+    private fun setFullscreen(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            val attrs = window.attributes
+            attrs.layoutInDisplayCutoutMode = if (on) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+            window.attributes = attrs
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController ?: return
+            if (on) {
+                controller.hide(WindowInsets.Type.systemBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                controller.show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (on) {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            } else {
+                View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && customView != null) setFullscreen(true)
     }
 
     private fun navigate(input: String) {
