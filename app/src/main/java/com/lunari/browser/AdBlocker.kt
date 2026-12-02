@@ -19,6 +19,55 @@ object AdBlocker {
     const val YOUTUBE_JS =
         """(function(){if(window.__nabYt)return;window.__nabYt=1;setInterval(function(){var p=document.querySelector('.html5-video-player');if(!p)return;var b=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');if(b){b.click();}if(p.classList.contains('ad-showing')){var v=document.querySelector('video.html5-main-video')||document.querySelector('video');if(v&&isFinite(v.duration)&&v.duration>0){v.currentTime=v.duration;}}var o=document.querySelector('.ytp-ad-overlay-close-button');if(o){o.click();}},300);})();"""
 
+    const val PROMO_JS =
+        """(function(){
+if(window.__nabPromo)return;
+window.__nabPromo=1;
+var links=/(duckduckgo\.com\/app|brave\.com\/(download|mobile)|play\.google\.com\/store|google\.com\/chrome|apps\.apple\.com|^market:)/i;
+var words=/(prueba el navegador|prueba (duckduckgo|brave|chrome)|descarga(r)? (el |la )?(navegador|app)|instala(r)? (el |la )?(navegador|app)|try the (duckduckgo |brave )?browser|get the (app|browser)|install (the )?(app|browser)|download (the )?(app|browser))/i;
+function hide(e){e.style.setProperty('display','none','important');}
+function target(e){
+var n=e;
+for(var i=0;i<8&&n&&n!==document.body&&n!==document.documentElement;i++){
+var p=getComputedStyle(n).position;
+if(p==='fixed'||p==='sticky')return n;
+n=n.parentElement;
+}
+n=e;
+for(var j=0;j<3&&n.parentElement&&n.parentElement!==document.body;j++){
+if((n.parentElement.innerText||'').length>300)break;
+n=n.parentElement;
+}
+return n;
+}
+function hideAll(t){
+hide(t);
+var p=t.parentElement;
+if(!p)return;
+for(var k=0;k<p.children.length;k++){
+var s=p.children[k];
+if(s===t)continue;
+var pos=getComputedStyle(s).position;
+if((pos==='fixed'||pos==='sticky')&&(s.innerText||'').trim().length<3)hide(s);
+}
+}
+function scan(){
+var list=document.querySelectorAll('a[href],button,[role=button]');
+for(var i=0;i<list.length;i++){
+var e=list[i];
+if(e.__nab)continue;
+var href=e.getAttribute('href')||'';
+var txt=(e.innerText||'').slice(0,120);
+if(links.test(href)||words.test(txt)){
+e.__nab=1;
+hideAll(target(e));
+}
+}
+}
+scan();
+new MutationObserver(scan).observe(document.documentElement,{childList:true,subtree:true});
+})();"""
+
     private val builtIn = setOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -104,6 +153,14 @@ object AdBlocker {
         return urlPatterns.any { full.contains(it) }
     }
 
+    fun isSearchHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "duckduckgo.com" || h.endsWith(".duckduckgo.com") ||
+            h == "search.brave.com" ||
+            h == "bing.com" || h.endsWith(".bing.com") ||
+            Regex("^(www\\.)?google\\.[a-z.]+$").matches(h)
+    }
+
     fun emptyResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
@@ -151,3 +208,4 @@ object AdBlocker {
         }
     }
 }
+ 
