@@ -244,7 +244,7 @@ class MainActivity : Activity() {
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") -> t
             !t.contains(' ') && t.contains('.') -> "https://$t"
-            else -> SearchEngines.current(this).url + URLEncoder.encode(t, "UTF-8")
+            else -> SearchEngines.GOOGLE + URLEncoder.encode(t, "UTF-8")
         }
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(urlBar.windowToken, 0)
@@ -253,9 +253,8 @@ class MainActivity : Activity() {
     }
 
     private fun homeUrl(): String {
-        val engine = SearchEngines.current(this)
         val color = IconManager.current(this).color and 0xFFFFFF
-        return HOME_PREFIX + "?e=" + engine.id + "&c=" + String.format("%06X", color)
+        return HOME_PREFIX + "?c=" + String.format("%06X", color)
     }
 
     private fun refreshHome() {
@@ -268,34 +267,15 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val engine = SearchEngines.current(this)
-        val items = arrayOf("Inicio", "Buscador: ${engine.name}", "Color del icono")
+        val items = arrayOf("Inicio", "Color del icono")
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Lunari ✦")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> webView.loadUrl(homeUrl())
-                    1 -> showEnginePicker()
-                    2 -> showIconPicker()
+                    1 -> showIconPicker()
                 }
             }
-            .show()
-    }
-
-    private fun showEnginePicker() {
-        val options = SearchEngines.options
-        val current = SearchEngines.current(this)
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Buscador")
-            .setSingleChoiceItems(
-                options.map { it.name }.toTypedArray(),
-                options.indexOf(current)
-            ) { dialog, which ->
-                SearchEngines.select(this, options[which])
-                refreshHome()
-                dialog.dismiss()
-            }
-            .setNegativeButton("Cerrar", null)
             .show()
     }
 
