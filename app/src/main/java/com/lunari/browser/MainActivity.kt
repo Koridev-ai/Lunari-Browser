@@ -152,7 +152,7 @@ class MainActivity : Activity() {
             setSupportMultipleWindows(false)
             loadWithOverviewMode = true
             useWideViewPort = true
-            userAgentString = userAgentString.replace("; wv", "")
+            userAgentString = userAgentString.replace("; wv", "").replace(" Version/4.0", "")
         }
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
@@ -176,6 +176,7 @@ class MainActivity : Activity() {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme ?: return false
                 if (scheme == "http" || scheme == "https") return false
+                if (scheme == "market") return true
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                 } catch (e: Exception) {
@@ -196,6 +197,9 @@ class MainActivity : Activity() {
                 val host = Uri.parse(url).host ?: ""
                 if (host == "youtube.com" || host.endsWith(".youtube.com")) {
                     view.evaluateJavascript(AdBlocker.YOUTUBE_JS, null)
+                }
+                if (AdBlocker.isSearchHost(host)) {
+                    view.evaluateJavascript(AdBlocker.PROMO_JS, null)
                 }
             }
         }
