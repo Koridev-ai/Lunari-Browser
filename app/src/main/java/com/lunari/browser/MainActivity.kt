@@ -54,6 +54,56 @@ class MainActivity : Activity() {
 
     companion object {
         private const val HOME_PREFIX = "file:///android_asset/home.html"
+
+        private val HIDE_GOOGLE_HEADER_JS = """
+            (function () {
+              function pass() {
+                var input = document.querySelector('textarea[name="q"],input[name="q"]');
+                if (!input) return;
+                var logos = document.querySelectorAll(
+                  'a[href^="/webhp"],a[href*="google.com/webhp"],a[href="/"],a[aria-label="Google"],img[alt="Google"],svg[aria-label="Google"],#logo'
+                );
+                for (var i = 0; i < logos.length; i++) {
+                  var el = logos[i];
+                  var r = el.getBoundingClientRect();
+                  if (r.height === 0 || r.top + window.scrollY > 200) continue;
+                  var target = el;
+                  while (
+                    target.parentElement &&
+                    target.parentElement !== document.body &&
+                    !target.parentElement.contains(input) &&
+                    target.parentElement.getBoundingClientRect().height < 200
+                  ) {
+                    target = target.parentElement;
+                  }
+                  if (target.contains(input)) continue;
+                  target.style.setProperty('display', 'none', 'important');
+                }
+              }
+              if (window.__lunariHdr) { pass(); return; }
+              window.__lunariHdr = true;
+              var timer = null;
+              function schedule() {
+                if (timer) return;
+                timer = setTimeout(function () { timer = null; pass(); }, 50);
+              }
+              var observer = new MutationObserver(schedule);
+              function start() {
+                observer.observe(document.documentElement, { childList: true, subtree: true });
+                pass();
+                setTimeout(function () { observer.disconnect(); }, 10000);
+              }
+              if (document.documentElement) start();
+              else document.addEventListener('DOMContentLoaded', start);
+            })();
+        """.trimIndent()
+    }
+
+    private fun isGoogleSearch(url: String?): Boolean {
+        val uri = Uri.parse(url ?: return false)
+        val host = uri.host ?: return false
+        val path = uri.path ?: ""
+        return (host == "google.com" || host.startsWith("www.google.")) && path.startsWith("/search")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,8 +240,17 @@ class MainActivity : Activity() {
                 showUrl(url)
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                if (view != null && isGoogleSearch(url)) {
+                    view.evaluateJavascript(HIDE_GOOGLE_HEADER_JS, null)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 showUrl(url)
+                if (view != null && isGoogleSearch(url)) {
+                    view.evaluateJavascript(HIDE_GOOGLE_HEADER_JS, null)
+                }
                 if (view == null || url == null || !AdBlocker.enabled) return
                 view.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
                 val host = Uri.parse(url).host ?: ""
