@@ -1,11 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:color="#6FDC8C" android:offset="0" />
+                <item android:color="#2E7D32" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:fillColor="#43A047"
-        android:fillType="evenOdd"
-        android:pathData="M32,54a22,28 0 1,0 44,0a22,28 0 1,0 -44,0ZM43,54a11,17 0 1,0 22,0a11,17 0 1,0 -22,0Z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M44.96,32.34 A24,24 0 1,0 71.39,64.64 A21,21 0 0,1 44.96,32.34 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M68,30 Q69.44,36.56 76,38 Q69.44,39.44 68,46 Q66.56,39.44 60,38 Q66.56,36.56 68,30 Z" />
+    <path
+        android:fillColor="#E6FFFFFF"
+        android:pathData="M77,49 Q77.72,52.28 81,53 Q77.72,53.72 77,57 Q76.28,53.72 73,53 Q76.28,52.28 77,49 Z" />
 </vector>
