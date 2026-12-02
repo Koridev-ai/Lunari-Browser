@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     private val fg = Color.WHITE
     private val handler = Handler(Looper.getMainLooper())
     private val blockedCount = AtomicInteger(0)
+    private var lastHost: String? = null
 
     private lateinit var root: LinearLayout
     private lateinit var webView: WebView
@@ -97,6 +98,24 @@ class MainActivity : Activity() {
               else document.addEventListener('DOMContentLoaded', start);
             })();
         """.trimIndent()
+    }
+
+    private fun recordVisit(url: String) {
+        val host = Uri.parse(url).host
+        if (host == null) {
+            lastHost = null
+            return
+        }
+        if (host == lastHost) return
+        lastHost = host
+        if (!isGoogleSearch(url)) SiteStore.record(this, url)
+    }
+
+    private fun pushSites(view: WebView) {
+        view.evaluateJavascript(
+            "if(window.setSites){window.setSites(" + SiteStore.frequent(this).toString() + ");}",
+            null
+        )
     }
 
     private fun isGoogleSearch(url: String?): Boolean {
@@ -248,6 +267,8 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 showUrl(url)
+                if (url != null) recordVisit(url)
+                if (view != null && url != null && url.startsWith(HOME_PREFIX)) pushSites(view)
                 if (view != null && isGoogleSearch(url)) {
                     view.evaluateJavascript(HIDE_GOOGLE_HEADER_JS, null)
                 }
