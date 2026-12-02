@@ -17,7 +17,33 @@ object AdBlocker {
         """(function(){if(document.getElementById('__nab_css'))return;var s=document.createElement('style');s.id='__nab_css';s.textContent='ins.adsbygoogle,.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[id^="ad-slot"],.ad-slot,.ad-container,.ad-banner,.advert,.advertisement,[aria-label="Advertisement"],[aria-label="Publicidad"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="adservice"]{display:none!important}';(document.head||document.documentElement).appendChild(s);})();"""
 
     const val YOUTUBE_JS =
-        """(function(){if(window.__nabYt)return;window.__nabYt=1;setInterval(function(){var p=document.querySelector('.html5-video-player');if(!p)return;var b=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');if(b){b.click();}if(p.classList.contains('ad-showing')){var v=document.querySelector('video.html5-main-video')||document.querySelector('video');if(v&&isFinite(v.duration)&&v.duration>0){v.currentTime=v.duration;}}var o=document.querySelector('.ytp-ad-overlay-close-button');if(o){o.click();}},300);})();"""
+        """(function(){
+if(window.__nabYt)return;
+window.__nabYt=1;
+var adOn=false,saved=null;
+var skipSel='.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button,.ytp-ad-skip-button-slot button';
+function tick(){
+var p=document.querySelector('.html5-video-player');
+var v=document.querySelector('video.html5-main-video')||document.querySelector('video');
+if(!p||!v)return;
+var ad=p.classList.contains('ad-showing')||!!document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container');
+if(ad){
+if(!adOn){adOn=true;saved={m:v.muted,r:v.playbackRate};}
+v.muted=true;
+try{v.playbackRate=16;}catch(e){}
+var bs=document.querySelectorAll(skipSel);
+for(var i=0;i<bs.length;i++){try{bs[i].click();}catch(e){}}
+}else if(adOn){
+adOn=false;
+try{v.playbackRate=saved?saved.r:1;}catch(e){}
+v.muted=saved?saved.m:false;
+saved=null;
+}
+var o=document.querySelector('.ytp-ad-overlay-close-button');
+if(o){o.click();}
+}
+setInterval(tick,250);
+})();"""
 
     const val PROMO_JS =
         """(function(){
@@ -208,4 +234,5 @@ new MutationObserver(scan).observe(document.documentElement,{childList:true,subt
         }
     }
 }
+
  
