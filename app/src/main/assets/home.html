@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lunari</title>
+<style>
+:root {
+  --bg: #1B1B1F;
+  --card: #2C2C32;
+  --text: #F2F2F5;
+  --muted: #9A9AA0;
+  --accent: #E53935;
+}
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 20px;
+}
+main {
+  width: 100%;
+  max-width: 520px;
+  margin-top: 10vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.logo svg {
+  width: 104px;
+  height: 98px;
+}
+.logo path {
+  fill: var(--accent);
+}
+h1 {
+  margin: 14px 0 0;
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.tag {
+  color: var(--muted);
+  margin: 6px 0 28px;
+  font-size: 14px;
+  text-align: center;
+}
+form {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  background: var(--card);
+  border-radius: 28px;
+  padding: 6px 6px 6px 20px;
+}
+input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  font-size: 16px;
+  padding: 12px 0;
+}
+input::placeholder {
+  color: var(--muted);
+}
+button {
+  border: 0;
+  border-radius: 22px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 20px;
+  width: 44px;
+  height: 44px;
+}
+.grid {
+  width: 100%;
+  display: flex;
+  gap: 18px;
+  margin-top: 38px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.grid::-webkit-scrollbar {
+  display: none;
+}
+.grid a {
+  flex: 0 0 auto;
+  width: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12px;
+  scroll-snap-align: start;
+}
+.grid a:first-child {
+  margin-left: auto;
+}
+.grid a:last-child {
+  margin-right: auto;
+}
+.grid i img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.grid a span {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grid i {
+  width: 54px;
+  height: 54px;
+  border-radius: 17px;
+  background: var(--card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.engine {
+  margin: 40px 0 24px;
+  color: var(--muted);
+  font-size: 12px;
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">
+    <svg viewBox="22 26 62 58" aria-hidden="true">
+      <path d="M44.96,32.34 A24,24 0 1,0 71.39,64.64 A21,21 0 0,1 44.96,32.34 Z"></path>
+      <path d="M68,30 Q69.44,36.56 76,38 Q69.44,39.44 68,46 Q66.56,39.44 60,38 Q66.56,36.56 68,30 Z"></path>
+      <path d="M77,49 Q77.72,52.28 81,53 Q77.72,53.72 77,57 Q76.28,53.72 73,53 Q76.28,52.28 77,49 Z"></path>
+    </svg>
+  </div>
+  <h1>Lunari</h1>
+  <p class="tag">Navega rápido y sin anuncios ✦</p>
+
+  <form id="f" autocomplete="off">
+    <input id="q" type="text" placeholder="Buscar o escribir dirección" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+    <button type="submit" aria-label="Buscar">➜</button>
+  </form>
+
+  <nav class="grid" id="grid"></nav>
+
+  <p class="engine" id="engine"></p>
+</main>
+
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var base = "https://www.google.com/search?q=";
+  var defaults = [
+    { host: "youtube.com", name: "YouTube", url: "https://www.youtube.com" },
+    { host: "github.com", name: "GitHub", url: "https://github.com" }
+  ];
+  var grid = document.getElementById("grid");
+
+  function label(host) {
+    var parts = host.split(".");
+    var n = parts.length;
+    var i = n >= 2 ? n - 2 : 0;
+    if (n >= 3 && parts[n - 1].length === 2 && parts[n - 2].length <= 3) i = n - 3;
+    var s = parts[i];
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  function tile(site) {
+    var a = document.createElement("a");
+    a.href = site.url;
+    var box = document.createElement("i");
+    var img = document.createElement("img");
+    img.alt = "";
+    img.src = "https://www.google.com/s2/favicons?domain=" + encodeURIComponent(site.host) + "&sz=128";
+    img.onerror = function () {
+      box.textContent = site.name.slice(0, 2);
+    };
+    box.appendChild(img);
+    var name = document.createElement("span");
+    name.textContent = site.name;
+    a.appendChild(box);
+    a.appendChild(name);
+    return a;
+  }
+
+  function render(hosts) {
+    var sites = defaults.slice();
+    hosts.forEach(function (host) {
+      sites.push({ host: host, name: label(host), url: "https://" + host });
+    });
+    grid.textContent = "";
+    sites.forEach(function (site) {
+      grid.appendChild(tile(site));
+    });
+  }
+
+  window.setSites = function (hosts) {
+    render(Array.isArray(hosts) ? hosts : []);
+  };
+  render([]);
+
+  var color = params.get("c");
+  if (color && /^[0-9A-Fa-f]{6}$/.test(color)) {
+    document.documentElement.style.setProperty("--accent", "#" + color);
+  }
+
+  document.getElementById("engine").textContent = "Buscando con Google ✧";
+
+  document.getElementById("f").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var q = document.getElementById("q").value.trim();
+    if (!q) return;
+    var url;
+    if (/^https?:\/\//i.test(q)) {
+      url = q;
+    } else if (q.indexOf(" ") < 0 && q.indexOf(".") > 0) {
+      url = "https://" + q;
+    } else {
+      url = base + encodeURIComponent(q);
+    }
+    location.href = url;
+  });
+})();
+</script>
+</body>
+</html>
