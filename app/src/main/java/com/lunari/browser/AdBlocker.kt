@@ -1,0 +1,153 @@
+package com.lunari.browser
+
+import android.content.Context
+import android.net.Uri
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+object AdBlocker {
+
+    private const val HOSTS_URL = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+    private const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+
+    const val COSMETIC_JS =
+        """(function(){if(document.getElementById('__nab_css'))return;var s=document.createElement('style');s.id='__nab_css';s.textContent='ins.adsbygoogle,.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[id^="ad-slot"],.ad-slot,.ad-container,.ad-banner,.advert,.advertisement,[aria-label="Advertisement"],[aria-label="Publicidad"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],iframe[src*="adservice"]{display:none!important}';(document.head||document.documentElement).appendChild(s);})();"""
+
+    const val YOUTUBE_JS =
+        """(function(){if(window.__nabYt)return;window.__nabYt=1;setInterval(function(){var p=document.querySelector('.html5-video-player');if(!p)return;var b=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');if(b){b.click();}if(p.classList.contains('ad-showing')){var v=document.querySelector('video.html5-main-video')||document.querySelector('video');if(v&&isFinite(v.duration)&&v.duration>0){v.currentTime=v.duration;}}var o=document.querySelector('.ytp-ad-overlay-close-button');if(o){o.click();}},300);})();"""
+
+    private val builtIn = setOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "pagead2.googlesyndication.com",
+        "google-analytics.com",
+        "adnxs.com",
+        "adsrvr.org",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "criteo.net",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "moatads.com",
+        "rubiconproject.com",
+        "pubmatic.com",
+        "openx.net",
+        "casalemedia.com",
+        "amazon-adsystem.com",
+        "advertising.com",
+        "adcolony.com",
+        "applovin.com",
+        "mopub.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "exoclick.com",
+        "juicyads.com",
+        "trafficjunky.net",
+        "adsterra.com",
+        "revcontent.com",
+        "mgid.com",
+        "zedo.com",
+        "smartadserver.com",
+        "adform.net",
+        "bidswitch.net",
+        "33across.com",
+        "sharethrough.com",
+        "teads.tv",
+        "yieldmo.com",
+        "media.net",
+        "ads.twitter.com",
+        "ads.yahoo.com",
+        "analytics.yahoo.com",
+        "hotjar.com",
+        "adroll.com",
+        "inmobi.com",
+        "smaato.net",
+        "ironsrc.com",
+        "vungle.com",
+        "chartboost.com",
+        "adcash.com",
+        "clickadu.com",
+        "hilltopads.net"
+    )
+
+    private val urlPatterns = listOf("/pagead/", "adsbygoogle.js")
+
+    @Volatile
+    private var blocked: Set<String> = builtIn
+
+    @Volatile
+    var enabled: Boolean = true
+
+    fun init(context: Context) {
+        val file = File(context.filesDir, "hosts.txt")
+        Thread {
+            if (file.exists()) load(file)
+            val stale = !file.exists() || System.currentTimeMillis() - file.lastModified() > MAX_AGE_MS
+            if (stale) download(file)
+        }.start()
+    }
+
+    fun shouldBlock(uri: Uri): Boolean {
+        if (!enabled) return false
+        val scheme = uri.scheme ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host ?: return false
+        if (hostBlocked(host)) return true
+        val full = uri.toString()
+        return urlPatterns.any { full.contains(it) }
+    }
+
+    fun emptyResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun hostBlocked(host: String): Boolean {
+        val set = blocked
+        var h = host.lowercase()
+        while (true) {
+            if (set.contains(h)) return true
+            val i = h.indexOf('.')
+            if (i < 0) return false
+            h = h.substring(i + 1)
+        }
+    }
+
+    private fun load(file: File) {
+        try {
+            val set = HashSet<String>(builtIn)
+            file.forEachLine { line ->
+                val t = line.substringBefore('#').trim()
+                if (t.isEmpty()) return@forEachLine
+                val parts = t.split(Regex("\\s+"))
+                val host = if (parts.size >= 2) parts[1] else parts[0]
+                if (host.contains('.') && host != "0.0.0.0") set.add(host.lowercase())
+            }
+            blocked = set
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun download(file: File) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = URL(HOSTS_URL).openConnection() as HttpURLConnection
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            if (conn.responseCode != 200) return
+            val tmp = File(file.parentFile, "hosts.tmp")
+            conn.inputStream.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (tmp.renameTo(file)) load(file)
+        } catch (e: Exception) {
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}

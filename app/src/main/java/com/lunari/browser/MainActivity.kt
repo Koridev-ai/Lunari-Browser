@@ -1,0 +1,329 @@
+package com.lunari.browser
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicInteger
+
+private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+class MainActivity : Activity() {
+
+    private val bg = Color.parseColor("#1B1B1F")
+    private val fg = Color.WHITE
+    private val handler = Handler(Looper.getMainLooper())
+    private val blockedCount = AtomicInteger(0)
+
+    private lateinit var root: LinearLayout
+    private lateinit var webView: WebView
+    private lateinit var urlBar: EditText
+    private lateinit var progress: ProgressBar
+    private lateinit var shield: TextView
+
+    private var customView: View? = null
+    private var customCallback: WebChromeClient.CustomViewCallback? = null
+
+    companion object {
+        private const val HOME = "https://search.brave.com"
+        private const val SEARCH = "https://search.brave.com/search?q="
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AdBlocker.init(applicationContext)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        buildUi()
+        configureWebView()
+        webView.loadUrl(intent?.dataString ?: HOME)
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun barButton(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = 22f
+        gravity = Gravity.CENTER
+        setTextColor(fg)
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildUi() {
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            isFocusableInTouchMode = true
+        }
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+
+        urlBar = EditText(this).apply {
+            setSingleLine()
+            hint = "Buscar o escribir dirección"
+            setTextColor(fg)
+            setHintTextColor(Color.parseColor("#9A9AA0"))
+            textSize = 15f
+            imeOptions = EditorInfo.IME_ACTION_GO
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2C2C32"))
+                cornerRadius = dp(22).toFloat()
+            }
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO) {
+                    navigate(text.toString())
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        top.addView(urlBar, LinearLayout.LayoutParams(0, WRAP, 1f))
+        top.addView(barButton("➜") { navigate(urlBar.text.toString()) }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        root.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+        }
+        root.addView(progress, LinearLayout.LayoutParams(MATCH, dp(3)))
+
+        webView = WebView(this)
+        root.addView(webView, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#232328"))
+        }
+        shield = barButton("✦ 0") { toggleShield() }
+        shield.textSize = 16f
+
+        val cell = { LinearLayout.LayoutParams(0, dp(52), 1f) }
+        bottom.addView(barButton("‹") { if (webView.canGoBack()) webView.goBack() }, cell())
+        bottom.addView(barButton("›") { if (webView.canGoForward()) webView.goForward() }, cell())
+        bottom.addView(barButton("↻") { webView.reload() }, cell())
+        bottom.addView(shield, cell())
+        bottom.addView(barButton("☰") { showIconPicker() }, cell())
+        root.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        setContentView(root)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            userAgentString = userAgentString.replace("; wv", "")
+        }
+
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+
+        webView.webViewClient = object : WebViewClient() {
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (request == null) return null
+                if (!request.isForMainFrame && AdBlocker.shouldBlock(request.url)) {
+                    blockedCount.incrementAndGet()
+                    handler.post { updateShield() }
+                    return AdBlocker.emptyResponse()
+                }
+                return null
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme ?: return false
+                if (scheme == "http" || scheme == "https") return false
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (e: Exception) {
+                }
+                return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                blockedCount.set(0)
+                updateShield()
+                if (url != null && !urlBar.hasFocus()) urlBar.setText(url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (url != null && !urlBar.hasFocus()) urlBar.setText(url)
+                if (view == null || url == null || !AdBlocker.enabled) return
+                view.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
+                val host = Uri.parse(url).host ?: ""
+                if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+                    view.evaluateJavascript(AdBlocker.YOUTUBE_JS, null)
+                }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progress.progress = newProgress
+                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customCallback = callback
+                (window.decorView as FrameLayout).addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
+                root.visibility = View.GONE
+            }
+
+            override fun onHideCustomView() {
+                hideCustomView()
+            }
+        }
+    }
+
+    private fun hideCustomView() {
+        val view = customView ?: return
+        (window.decorView as FrameLayout).removeView(view)
+        customView = null
+        customCallback?.onCustomViewHidden()
+        customCallback = null
+        root.visibility = View.VISIBLE
+    }
+
+    private fun navigate(input: String) {
+        val t = input.trim()
+        if (t.isEmpty()) return
+        val url = when {
+            t.startsWith("http://") || t.startsWith("https://") -> t
+            !t.contains(' ') && t.contains('.') -> "https://$t"
+            else -> SEARCH + URLEncoder.encode(t, "UTF-8")
+        }
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(urlBar.windowToken, 0)
+        root.requestFocus()
+        webView.loadUrl(url)
+    }
+
+    private fun showIconPicker() {
+        val current = IconManager.current(this)
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Color del icono ✦")
+            .setView(grid)
+            .setNegativeButton("Cerrar", null)
+            .create()
+
+        IconManager.options.forEach { option ->
+            val dot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(option.color)
+                    if (option == current) setStroke(dp(3), Color.WHITE)
+                }
+                setOnClickListener {
+                    IconManager.select(this@MainActivity, option)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Icono ${option.name.lowercase()} ✦",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                }
+            }
+            val params = GridLayout.LayoutParams().apply {
+                width = dp(56)
+                height = dp(56)
+                setMargins(dp(10), dp(10), dp(10), dp(10))
+            }
+            grid.addView(dot, params)
+        }
+        dialog.show()
+    }
+
+    private fun updateShield() {
+        shield.text = if (AdBlocker.enabled) "✦ ${blockedCount.get()}" else "✧ off"
+    }
+
+    private fun toggleShield() {
+        AdBlocker.enabled = !AdBlocker.enabled
+        updateShield()
+        webView.reload()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        intent?.dataString?.let { webView.loadUrl(it) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            customView != null -> hideCustomView()
+            webView.canGoBack() -> webView.goBack()
+            else -> super.onBackPressed()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        webView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+    }
+
+    override fun onDestroy() {
+        webView.destroy()
+        super.onDestroy()
+    }
+}
