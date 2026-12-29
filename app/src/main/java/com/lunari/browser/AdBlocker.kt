@@ -41,39 +41,6 @@ object AdBlocker {
         "a[href*=\"doubleclick.net/\"]", "a[href*=\"googleadservices.com/\"]", "a[href*=\"adclick.g.doubleclick\"]"
     )
 
-    const val YOUTUBE_JS =
-        """(function(){
-if(window.__nabYt)return;
-window.__nabYt=1;
-var adOn=false,saved=null;
-var st=document.createElement('style');
-st.textContent='#masthead-ad,#player-ads,ytd-ad-slot-renderer,ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytm-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-in-feed-ad-layout-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytm-companion-ad-renderer,ytd-companion-slot-renderer,.ytp-ad-overlay-container,.ytp-ad-overlay-slot,.ytp-ad-image-overlay,.ytp-ad-text-overlay,ytd-rich-item-renderer:has(ytd-ad-slot-renderer),ytd-rich-section-renderer:has(ytd-statement-banner-renderer){display:none!important}';
-(document.head||document.documentElement).appendChild(st);
-var skipSel='.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button,.ytp-ad-skip-button-slot button';
-function tick(){
-var p=document.querySelector('.html5-video-player');
-var v=document.querySelector('video.html5-main-video')||document.querySelector('video');
-if(!p||!v)return;
-var ad=p.classList.contains('ad-showing')||!!document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container');
-if(ad){
-if(!adOn){adOn=true;saved={m:v.muted,r:v.playbackRate};}
-v.muted=true;
-try{v.playbackRate=16;}catch(e){}
-try{if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.3){v.currentTime=v.duration-0.1;}}catch(e){}
-var bs=document.querySelectorAll(skipSel);
-for(var i=0;i<bs.length;i++){try{bs[i].click();}catch(e){}}
-}else if(adOn){
-adOn=false;
-try{v.playbackRate=saved?saved.r:1;}catch(e){}
-v.muted=saved?saved.m:false;
-saved=null;
-}
-var o=document.querySelector('.ytp-ad-overlay-close-button');
-if(o){o.click();}
-}
-setInterval(tick,250);
-})();"""
-
     const val PROMO_JS =
         """(function(){
 if(window.__nabPromo)return;
