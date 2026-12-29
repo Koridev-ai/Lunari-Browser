@@ -39,6 +39,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.webkit.ScriptHandler
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -299,6 +300,7 @@ class MainActivity : Activity() {
 
     private class Tab(val view: WebView, val popup: Boolean, var opener: Tab?) {
         var openedByLink: Boolean = false
+        var youtubeScript: ScriptHandler? = null
     }
 
     private fun openerUri(tab: Tab): Uri? = tab.opener?.view?.url?.let { Uri.parse(it) }
@@ -320,8 +322,19 @@ class MainActivity : Activity() {
     private fun newTab(popup: Boolean, opener: Tab?): Tab {
         val tab = Tab(createWebView(), popup, opener)
         tabs.add(tab)
+        syncYoutubeAds(tab)
         selectTab(tab)
         return tab
+    }
+
+    private fun syncYoutubeAds(tab: Tab) {
+        val wanted = AdBlocker.activeFor("youtube.com")
+        if (wanted && tab.youtubeScript == null) {
+            tab.youtubeScript = YoutubeAds.attach(tab.view)
+        } else if (!wanted) {
+            tab.youtubeScript?.remove()
+            tab.youtubeScript = null
+        }
     }
 
     private fun selectTab(tab: Tab) {
@@ -554,7 +567,7 @@ class MainActivity : Activity() {
                     if (js.isNotEmpty() && !isYoutube(url)) view.evaluateJavascript(AdBlocker.OVERLAY_JS, null)
                 }
                 if (view != null && AdBlocker.activeFor(Uri.parse(url ?: "").host) && isYoutube(url)) {
-                    view.evaluateJavascript(AdBlocker.YOUTUBE_JS, null)
+                    view.evaluateJavascript(YoutubeAds.SCRIPT, null)
                 }
                 if (view != null && isGoogleSearch(url)) {
                     view.evaluateJavascript(HIDE_GOOGLE_HEADER_JS, null)
@@ -577,7 +590,7 @@ class MainActivity : Activity() {
                     view.evaluateJavascript(AdBlocker.OVERLAY_JS, null)
                 }
                 if (host == "youtube.com" || host.endsWith(".youtube.com")) {
-                    view.evaluateJavascript(AdBlocker.YOUTUBE_JS, null)
+                    view.evaluateJavascript(YoutubeAds.SCRIPT, null)
                 }
                 if (AdBlocker.isSearchHost(host)) {
                     view.evaluateJavascript(AdBlocker.PROMO_JS, null)
@@ -812,6 +825,7 @@ class MainActivity : Activity() {
             if (allowed) "Bloqueador desactivado en ${AdBlocker.site(host)}" else "Bloqueador activado en ${AdBlocker.site(host)} ✦",
             Toast.LENGTH_SHORT
         ).show()
+        tabs.forEach { syncYoutubeAds(it) }
         updateShield()
         webView.reload()
     }
@@ -872,6 +886,7 @@ class MainActivity : Activity() {
 
     private fun toggleShield() {
         AdBlocker.enabled = !AdBlocker.enabled
+        tabs.forEach { syncYoutubeAds(it) }
         updateShield()
         webView.reload()
     }
