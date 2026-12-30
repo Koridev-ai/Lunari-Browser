@@ -160,9 +160,87 @@ class MainActivity : Activity() {
 
     private fun pushSites(view: WebView) {
         view.evaluateJavascript(
-            "if(window.setSites){window.setSites(" + SiteStore.frequent(this).toString() + ");}",
+            "if(window.setSites){window.setSites(" + SiteStore.frequent(this).toString() + "," +
+                SiteStore.pinned(this).toString() + ");}",
             null
         )
+    }
+
+    private fun refreshPinned() {
+        tabs.forEach { if (it.view.url?.startsWith(HOME_PREFIX) == true) pushSites(it.view) }
+    }
+
+    private fun togglePin() {
+        val url = webView.url
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+            Toast.makeText(this, "Abre una página para fijarla", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (SiteStore.pinnedName(this, url) != null) {
+            unpin(url)
+            return
+        }
+        if (SiteStore.pinned(this).length() >= SiteStore.MAX_PINNED) {
+            Toast.makeText(this, "Máximo ${SiteStore.MAX_PINNED} páginas fijadas", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showPinDialog(url)
+    }
+
+    private fun showPinDialog(url: String) {
+        val suggested = webView.title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
+        val builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        val input = EditText(builder.context).apply {
+            setSingleLine()
+            setText(suggested)
+            setSelectAllOnFocus(true)
+        }
+        val box = FrameLayout(builder.context).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input, FrameLayout.LayoutParams(MATCH, WRAP))
+        }
+        builder
+            .setTitle("Fijar en Inicio ✦")
+            .setView(box)
+            .setPositiveButton("Fijar") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { suggested }
+                SiteStore.pin(this, url, name)
+                refreshPinned()
+                Toast.makeText(this, "Página fijada ✦", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun unpin(url: String) {
+        SiteStore.unpin(this, url)
+        refreshPinned()
+        Toast.makeText(this, "Página quitada de Inicio", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun onHomeLongPress(view: WebView): Boolean {
+        if (view.url?.startsWith(HOME_PREFIX) != true) return false
+        val type = view.hitTestResult.type
+        if (type != WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+            type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        ) return false
+        val target = Handler(Looper.getMainLooper()) { message ->
+            message.data.getString("url")?.let { confirmUnpin(it) }
+            true
+        }
+        view.requestFocusNodeHref(target.obtainMessage())
+        return true
+    }
+
+    private fun confirmUnpin(url: String) {
+        val name = SiteStore.pinnedName(this, url) ?: return
+        if (isFinishing) return
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(name)
+            .setMessage("¿Quitar esta página de Inicio?")
+            .setPositiveButton("Quitar") { _, _ -> unpin(url) }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun isGoogleSearch(url: String?): Boolean {
@@ -470,6 +548,7 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
 
         downloader.attach(wv)
+        wv.setOnLongClickListener { onHomeLongPress(wv) }
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             downloader.enqueue(url, userAgent, contentDisposition, mimeType)
         }
@@ -768,10 +847,13 @@ class MainActivity : Activity() {
         val guardLabel = if (NavGuard.enabled) "activado" else "desactivado"
         val siteHost = webView.url?.let { Uri.parse(it).host }
         val siteLabel = if (AdBlocker.isAllowed(siteHost)) "desactivado" else "activado"
+        val isPinned = webView.url?.let { SiteStore.pinnedName(this, it) } != null
+        val pinLabel = if (isPinned) "Quitar esta página de Inicio" else "Fijar esta página en Inicio"
         val items = arrayOf(
             "Nueva pestaña",
             "Pestañas (${tabs.size})",
             "Inicio",
+            pinLabel,
             "Color del icono",
             "YouTube oscuro: $darkLabel",
             "Saltar acortadores: $bypassLabel",
@@ -785,11 +867,12 @@ class MainActivity : Activity() {
                     0 -> openNewTab()
                     1 -> showTabs()
                     2 -> webView.loadUrl(homeUrl())
-                    3 -> showIconPicker()
-                    4 -> toggleYoutubeDark()
-                    5 -> toggleBypass()
-                    6 -> toggleNavGuard()
-                    7 -> toggleSiteBlock()
+                    3 -> togglePin()
+                    4 -> showIconPicker()
+                    5 -> toggleYoutubeDark()
+                    6 -> toggleBypass()
+                    7 -> toggleNavGuard()
+                    8 -> toggleSiteBlock()
                 }
             }
             .show()
