@@ -141,6 +141,16 @@ button {
   font-weight: 700;
   color: var(--accent);
 }
+.grid a.pinned i {
+  position: relative;
+}
+.grid a.pinned i::after {
+  content: "\2726";
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 10px;
+}
 .engine {
   margin: 40px 0 24px;
   color: var(--muted);
@@ -189,9 +199,14 @@ button {
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
+  function bare(host) {
+    return host.toLowerCase().replace(/^(www|m)\./, "");
+  }
+
   function tile(site) {
     var a = document.createElement("a");
     a.href = site.url;
+    if (site.pinned) a.className = "pinned";
     var box = document.createElement("i");
     var img = document.createElement("img");
     img.alt = "";
@@ -207,21 +222,29 @@ button {
     return a;
   }
 
-  function render(hosts) {
-    var sites = defaults.slice();
-    hosts.forEach(function (host) {
-      sites.push({ host: host, name: label(host), url: "https://" + host });
+  function render(hosts, pinned) {
+    var favorites = [];
+    var covered = [];
+    pinned.forEach(function (item) {
+      var parsed = new URL(item.url);
+      favorites.push({ host: parsed.hostname, name: item.name, url: item.url, pinned: true });
+      if (parsed.pathname === "/" && !parsed.search && !parsed.hash) covered.push(bare(parsed.hostname));
+    });
+    var others = defaults.concat(hosts.map(function (host) {
+      return { host: host, name: label(host), url: "https://" + host };
+    })).filter(function (site) {
+      return covered.indexOf(bare(site.host)) < 0;
     });
     grid.textContent = "";
-    sites.forEach(function (site) {
+    favorites.concat(others).forEach(function (site) {
       grid.appendChild(tile(site));
     });
   }
 
-  window.setSites = function (hosts) {
-    render(Array.isArray(hosts) ? hosts : []);
+  window.setSites = function (hosts, pinned) {
+    render(Array.isArray(hosts) ? hosts : [], Array.isArray(pinned) ? pinned : []);
   };
-  render([]);
+  render([], []);
 
   var color = params.get("c");
   if (color && /^[0-9A-Fa-f]{6}$/.test(color)) {
