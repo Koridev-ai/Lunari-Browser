@@ -46,7 +46,15 @@ object NavGuard {
         "reddit.com",
         "spotify.com",
         "amazon.com",
-        "stripe.com"
+        "stripe.com",
+        "mediafire.com",
+        "mega.nz",
+        "mega.io",
+        "dropbox.com",
+        "dropboxusercontent.com",
+        "1drv.ms",
+        "gofile.io",
+        "pixeldrain.com"
     )
 
     private val TRUSTED_PATH = Regex(
