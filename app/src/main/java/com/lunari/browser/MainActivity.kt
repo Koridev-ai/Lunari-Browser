@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -63,6 +64,8 @@ class MainActivity : Activity() {
     private var lastNavToast = 0L
     private var lastPopup = 0L
     private val tabs = mutableListOf<Tab>()
+    private var nextTabId = 1L
+    private var tabsReady = false
 
     private lateinit var root: LinearLayout
     private lateinit var webView: WebView
@@ -264,9 +267,20 @@ class MainActivity : Activity() {
         buildUi()
         downloader = Downloader(this) { webView }
         YoutubeTheme.apply(this)
-        val first = newTab(popup = false, opener = null)
         val startUrl = intent?.dataString
-        if (startUrl != null) open(startUrl) else first.view.loadUrl(homeUrl())
+        if (restoreTabs()) {
+            tabsReady = true
+            if (startUrl != null && tabs.size < MAX_TABS) {
+                newTab(popup = false, opener = null)
+                open(startUrl)
+            } else if (startUrl != null) {
+                open(startUrl)
+            }
+        } else {
+            val first = newTab(popup = false, opener = null)
+            tabsReady = true
+            if (startUrl != null) open(startUrl) else first.view.loadUrl(homeUrl())
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -389,7 +403,12 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private class Tab(val view: WebView, val popup: Boolean, var opener: Tab?) {
+    private class Tab(val id: Long, val view: WebView, val popup: Boolean, var opener: Tab?) {
+        var pendingUrl: String? = null
+        var savedTitle: String = ""
+        var icon: Bitmap? = null
+        var preview: Bitmap? = null
+        var restored: Boolean = false
         var openedByLink: Boolean = false
         var youtubeScript: ScriptHandler? = null
     }
@@ -411,11 +430,74 @@ class MainActivity : Activity() {
     }
 
     private fun newTab(popup: Boolean, opener: Tab?): Tab {
-        val tab = Tab(createWebView(), popup, opener)
-        tabs.add(tab)
-        syncYoutubeAds(tab)
+        val tab = addTab(nextTabId, popup, opener)
         selectTab(tab)
         return tab
+    }
+
+    private fun addTab(id: Long, popup: Boolean, opener: Tab?): Tab {
+        val tab = Tab(id, createWebView(), popup, opener)
+        nextTabId = maxOf(nextTabId, id + 1)
+        tabs.add(tab)
+        syncYoutubeAds(tab)
+        return tab
+    }
+
+    private fun restoreTabs(): Boolean {
+        val saved = TabStore.load(this).take(MAX_TABS)
+        if (saved.isEmpty()) return false
+        val current = TabStore.current(this).coerceIn(0, saved.size - 1)
+        saved.forEach {
+            val tab = addTab(it.id, popup = false, opener = null)
+            tab.pendingUrl = it.url
+            tab.savedTitle = it.title
+            tab.icon = TabStore.readImage(this, it.id, TabStore.ICON)
+            tab.preview = TabStore.readImage(this, it.id, TabStore.PREVIEW)
+            tab.restored = true
+        }
+        selectTab(tabs[current])
+        return true
+    }
+
+    private fun loadPending(tab: Tab) {
+        val url = tab.pendingUrl ?: return
+        tab.pendingUrl = null
+        if (url.isEmpty()) {
+            tab.view.loadUrl(homeUrl())
+        } else {
+            NavGuard.allow(url)
+            tab.view.loadUrl(url)
+        }
+    }
+
+    private fun tabUrl(tab: Tab): String {
+        val url = tab.pendingUrl ?: tab.view.url ?: return ""
+        return if (url.startsWith(HOME_PREFIX)) "" else url
+    }
+
+    private fun saveTabs() {
+        if (!tabsReady || tabs.isEmpty()) return
+        val saved = tabs.map { TabStore.Saved(it.id, tabUrl(it), tabLabel(it)) }
+        TabStore.save(this, saved, tabs.indexOfFirst { it.view === webView })
+    }
+
+    private fun capturePreview() {
+        if (!::webView.isInitialized) return
+        val tab = tabOf(webView) ?: return
+        val view = tab.view
+        if (tab.pendingUrl != null || view.width <= 0 || view.height <= 0) return
+        val width = 360
+        val scale = width.toFloat() / view.width
+        val height = (minOf(view.height, (view.width * 1.25f).toInt()) * scale).toInt()
+        if (height <= 0) return
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+        val canvas = Canvas(image)
+        canvas.drawColor(bg)
+        canvas.scale(scale, scale)
+        canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+        view.draw(canvas)
+        tab.preview = image
+        TabStore.writeImage(this, tab.id, TabStore.PREVIEW, image)
     }
 
     private fun syncYoutubeAds(tab: Tab) {
@@ -438,14 +520,17 @@ class MainActivity : Activity() {
 
     private fun selectTab(tab: Tab) {
         findBar.close()
+        capturePreview()
         if (::webView.isInitialized) webFrame.removeView(webView)
         webFrame.addView(tab.view, 0, FrameLayout.LayoutParams(MATCH, MATCH))
         webView = tab.view
+        loadPending(tab)
         pageHost = Uri.parse(tab.view.url ?: "").host
         updateYoutubeMode(tab.view.url)
         progress.visibility = View.GONE
         refreshUrlBar()
         updateTabCount()
+        saveTabs()
     }
 
     private fun closeTab(tab: Tab) {
@@ -465,6 +550,8 @@ class MainActivity : Activity() {
         webFrame.removeView(tab.view)
         tab.view.stopLoading()
         tab.view.destroy()
+        TabStore.delete(this, tab.id)
+        saveTabs()
     }
 
     private fun closeLater(tab: Tab) {
@@ -481,9 +568,9 @@ class MainActivity : Activity() {
     }
 
     private fun tabLabel(tab: Tab): String {
-        val url = tab.view.url
-        if (url == null || url.startsWith(HOME_PREFIX)) return "Inicio"
-        val title = tab.view.title
+        val url = tabUrl(tab)
+        if (url.isEmpty()) return "Inicio"
+        val title = if (tab.pendingUrl != null) tab.savedTitle else tab.view.title
         if (!title.isNullOrBlank()) return title
         return Uri.parse(url).host ?: url
     }
@@ -503,56 +590,21 @@ class MainActivity : Activity() {
     }
 
     private fun showTabs() {
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        val scroll = ScrollView(this).apply { addView(list) }
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Pestañas ✦")
-            .setView(scroll)
-            .setPositiveButton("Nueva pestaña") { _, _ -> openNewTab() }
-            .setNegativeButton("Cerrar", null)
-            .create()
-
-        fun render() {
-            list.removeAllViews()
-            tabs.toList().forEach { tab ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val current = tab.view === webView
-                val title = TextView(this).apply {
-                    text = (if (current) "● " else "") + tabLabel(tab)
-                    setTextColor(fg)
-                    textSize = 15f
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(8), dp(14), dp(8), dp(14))
-                    setOnClickListener {
-                        selectTab(tab)
-                        dialog.dismiss()
-                    }
-                }
-                val close = TextView(this).apply {
-                    text = "✕"
-                    setTextColor(fg)
-                    textSize = 18f
-                    gravity = Gravity.CENTER
-                    setOnClickListener {
-                        closeTab(tab)
-                        render()
-                    }
-                }
-                row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
-                row.addView(close, LinearLayout.LayoutParams(dp(44), dp(44)))
-                list.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
+        capturePreview()
+        val cards = {
+            tabs.map { tab ->
+                TabSwitcher.Card(
+                    title = tabLabel(tab),
+                    icon = tab.icon,
+                    preview = tab.preview,
+                    home = tabUrl(tab).isEmpty(),
+                    current = tab.view === webView,
+                    select = { selectTab(tab) },
+                    close = { closeTab(tab) }
+                )
             }
         }
-
-        render()
-        dialog.show()
+        TabSwitcher.show(this, IconManager.current(this).color, cards) { openNewTab() }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -647,6 +699,7 @@ class MainActivity : Activity() {
                         return
                     }
                 }
+                tab?.icon = null
                 if (view !== webView) return
                 findBar.close()
                 blockedCount.set(0)
@@ -679,6 +732,7 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (view === webView) showUrl(url)
                 if (url != null) recordVisit(url)
+                saveTabs()
                 if (view != null && url != null && url.startsWith(HOME_PREFIX)) pushSites(view)
                 if (view != null && isGoogleSearch(url)) {
                     view.evaluateJavascript(HIDE_GOOGLE_HEADER_JS, null)
@@ -706,6 +760,13 @@ class MainActivity : Activity() {
                 if (view !== webView) return
                 progress.progress = newProgress
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                val tab = tabOf(view) ?: return
+                if (icon == null) return
+                tab.icon = icon
+                TabStore.writeImage(this@MainActivity, tab.id, TabStore.ICON, icon)
             }
 
             override fun onCreateWindow(
@@ -1007,13 +1068,15 @@ class MainActivity : Activity() {
             customView != null -> hideCustomView()
             findBar.isOpen -> findBar.close()
             webView.canGoBack() -> webView.goBack()
-            tabs.size > 1 -> tabOf(webView)?.let { closeTab(it) }
+            tabs.size > 1 && tabOf(webView)?.restored == false -> tabOf(webView)?.let { closeTab(it) }
             else -> super.onBackPressed()
         }
     }
 
     override fun onPause() {
         super.onPause()
+        capturePreview()
+        saveTabs()
         tabs.forEach { it.view.onPause() }
     }
 
