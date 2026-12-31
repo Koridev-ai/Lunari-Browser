@@ -173,7 +173,7 @@ class MainActivity : Activity() {
     private fun togglePin() {
         val url = webView.url
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
-            Toast.makeText(this, "Abre una página para fijarla", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Abre una página para agregarla", Toast.LENGTH_SHORT).show()
             return
         }
         if (SiteStore.pinnedName(this, url) != null) {
@@ -181,7 +181,7 @@ class MainActivity : Activity() {
             return
         }
         if (SiteStore.pinned(this).length() >= SiteStore.MAX_PINNED) {
-            Toast.makeText(this, "Máximo ${SiteStore.MAX_PINNED} páginas fijadas", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Máximo ${SiteStore.MAX_PINNED} favoritos", Toast.LENGTH_SHORT).show()
             return
         }
         showPinDialog(url)
@@ -200,13 +200,13 @@ class MainActivity : Activity() {
             addView(input, FrameLayout.LayoutParams(MATCH, WRAP))
         }
         builder
-            .setTitle("Fijar en Inicio ✦")
+            .setTitle("Agregar a favoritos ✦")
             .setView(box)
-            .setPositiveButton("Fijar") { _, _ ->
+            .setPositiveButton("Agregar") { _, _ ->
                 val name = input.text.toString().trim().ifEmpty { suggested }
                 SiteStore.pin(this, url, name)
                 refreshPinned()
-                Toast.makeText(this, "Página fijada ✦", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Agregada a favoritos ✦", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -215,7 +215,7 @@ class MainActivity : Activity() {
     private fun unpin(url: String) {
         SiteStore.unpin(this, url)
         refreshPinned()
-        Toast.makeText(this, "Página quitada de Inicio", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Quitada de favoritos", Toast.LENGTH_SHORT).show()
     }
 
     private fun onHomeLongPress(view: WebView): Boolean {
@@ -237,7 +237,7 @@ class MainActivity : Activity() {
         if (isFinishing) return
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle(name)
-            .setMessage("¿Quitar esta página de Inicio?")
+            .setMessage("¿Quitar esta página de favoritos?")
             .setPositiveButton("Quitar") { _, _ -> unpin(url) }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -842,40 +842,33 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val darkLabel = if (YoutubeTheme.enabled(this)) "activado" else "desactivado"
-        val bypassLabel = if (LinkBypass.enabled) "activado" else "desactivado"
-        val guardLabel = if (NavGuard.enabled) "activado" else "desactivado"
         val siteHost = webView.url?.let { Uri.parse(it).host }
-        val siteLabel = if (AdBlocker.isAllowed(siteHost)) "desactivado" else "activado"
         val isPinned = webView.url?.let { SiteStore.pinnedName(this, it) } != null
-        val pinLabel = if (isPinned) "Quitar esta página de Inicio" else "Fijar esta página en Inicio"
-        val items = arrayOf(
-            "Nueva pestaña",
-            "Pestañas (${tabs.size})",
-            "Inicio",
-            pinLabel,
-            "Color del icono",
-            "YouTube oscuro: $darkLabel",
-            "Saltar acortadores: $bypassLabel",
-            "Bloquear redirecciones: $guardLabel",
-            "Bloqueador en este sitio: $siteLabel"
+        val groups = listOf(
+            listOf(
+                MainMenu.Item(MainMenu.Icon.NEW_TAB, "Nueva pestaña") { openNewTab() },
+                MainMenu.Item(MainMenu.Icon.TABS, "Pestañas (${tabs.size})") { showTabs() }
+            ),
+            listOf(
+                MainMenu.Item(MainMenu.Icon.HOME, "Inicio") { webView.loadUrl(homeUrl()) },
+                MainMenu.Item(
+                    MainMenu.Icon.STAR,
+                    if (isPinned) "Quitar de favoritos" else "Agregar a favoritos"
+                ) { togglePin() }
+            ),
+            listOf(
+                MainMenu.Item(MainMenu.Icon.SHIELD, "Bloqueador en este sitio", !AdBlocker.isAllowed(siteHost)) {
+                    toggleSiteBlock()
+                },
+                MainMenu.Item(MainMenu.Icon.BLOCK, "Bloquear redirecciones", NavGuard.enabled) { toggleNavGuard() },
+                MainMenu.Item(MainMenu.Icon.SKIP, "Saltar acortadores", LinkBypass.enabled) { toggleBypass() }
+            ),
+            listOf(
+                MainMenu.Item(MainMenu.Icon.MOON, "YouTube oscuro", YoutubeTheme.enabled(this)) { toggleYoutubeDark() },
+                MainMenu.Item(MainMenu.Icon.PALETTE, "Color del icono") { showIconPicker() }
+            )
         )
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Lunari ✦")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> openNewTab()
-                    1 -> showTabs()
-                    2 -> webView.loadUrl(homeUrl())
-                    3 -> togglePin()
-                    4 -> showIconPicker()
-                    5 -> toggleYoutubeDark()
-                    6 -> toggleBypass()
-                    7 -> toggleNavGuard()
-                    8 -> toggleSiteBlock()
-                }
-            }
-            .show()
+        MainMenu.show(this, root, groups)
     }
 
     private fun toggleYoutubeDark() {
