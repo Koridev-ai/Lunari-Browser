@@ -23,7 +23,7 @@ import android.widget.TextView
 
 object MainMenu {
 
-    enum class Icon { NEW_TAB, TABS, HOME, STAR, SHIELD, BLOCK, SKIP, MOON, PALETTE, CHECKED, UNCHECKED }
+    enum class Icon { NEW_TAB, TABS, HOME, STAR, SHIELD, BLOCK, SKIP, MOON, PALETTE, CHECKED, UNCHECKED, SEARCH, UP, DOWN, CLOSE }
 
     class Item(
         val icon: Icon,
@@ -121,7 +121,7 @@ object MainMenu {
         popup.showAtLocation(anchor, Gravity.BOTTOM or Gravity.END, dp(8), dp(8))
     }
 
-    private class LineIcon(private val icon: Icon) : Drawable() {
+    class LineIcon(private val icon: Icon) : Drawable() {
 
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = content
@@ -185,6 +185,16 @@ object MainMenu {
                     path.shape(false, 7.5f, 12.5f, 10.5f, 15.5f, 16.5f, 9f)
                 }
                 Icon.UNCHECKED -> path.addRoundRect(RectF(3f, 3f, 21f, 21f), 3f, 3f, Path.Direction.CW)
+                Icon.SEARCH -> {
+                    path.addCircle(10.5f, 10.5f, 6.5f, Path.Direction.CW)
+                    path.line(15.5f, 15.5f, 21f, 21f)
+                }
+                Icon.UP -> path.shape(false, 6f, 15f, 12f, 9f, 18f, 15f)
+                Icon.DOWN -> path.shape(false, 6f, 9f, 12f, 15f, 18f, 9f)
+                Icon.CLOSE -> {
+                    path.line(6f, 6f, 18f, 18f)
+                    path.line(18f, 6f, 6f, 18f)
+                }
             }
             canvas.drawPath(path, paint)
             canvas.restore()
