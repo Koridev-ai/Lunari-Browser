@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val keystorePath: String? = System.getenv("KEYSTORE_PATH")
+
 android {
     namespace = "com.lunari.browser"
     compileSdk = 34
@@ -16,18 +18,20 @@ android {
     }
 
     signingConfigs {
-        create("lunari") {
-            storeFile = file("lunari-release.jks")
-            storePassword = "lunari-signing"
-            keyAlias = "lunari"
-            keyPassword = "lunari-signing"
+        if (keystorePath != null) {
+            create("lunari") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("lunari")
+            signingConfig = signingConfigs.findByName("lunari")
         }
     }
 
