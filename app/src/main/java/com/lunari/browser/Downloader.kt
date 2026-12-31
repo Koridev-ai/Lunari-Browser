@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -16,11 +17,13 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
 import java.net.URLDecoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -36,6 +39,9 @@ class Downloader(private val activity: Activity, private val current: () -> WebV
 
     private val handler = Handler(Looper.getMainLooper())
     private val nonces = ConcurrentHashMap.newKeySet<String>()
+    private val blobs = ConcurrentHashMap<String, Blob>()
+
+    private class Blob(val name: String, val stream: OutputStream, val finish: (Boolean) -> Unit)
     private var pending: Pending? = null
     private var askedNotifications = false
 
@@ -102,8 +108,30 @@ class Downloader(private val activity: Activity, private val current: () -> WebV
         when {
             url.startsWith("blob:") -> fetchBlob(request)
             url.startsWith("data:") -> saveDataUrl(request)
-            url.startsWith("http://") || url.startsWith("https://") -> startManagerDownload(request)
+            url.startsWith("http://") || url.startsWith("https://") ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startFastDownload(request)
+                else startManagerDownload(request)
             else -> toast("No se puede descargar este enlace")
+        }
+    }
+
+    private fun startFastDownload(request: Pending) {
+        val name = URLUtil.guessFileName(request.url, request.contentDisposition, request.mimeType)
+        val extension = name.substringAfterLast('.', "").lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: request.mimeType?.takeIf { it.isNotBlank() }
+            ?: "application/octet-stream"
+        val intent = Intent(activity, DownloadService::class.java)
+            .putExtra(DownloadService.EXTRA_URL, request.url)
+            .putExtra(DownloadService.EXTRA_NAME, name)
+            .putExtra(DownloadService.EXTRA_MIME, mime)
+            .putExtra(DownloadService.EXTRA_USER_AGENT, request.userAgent)
+            .putExtra(DownloadService.EXTRA_REFERER, current().url?.takeIf { it.startsWith("http") })
+        try {
+            activity.startForegroundService(intent)
+            toast("Descargando $name")
+        } catch (e: Exception) {
+            startManagerDownload(request)
         }
     }
 
@@ -139,17 +167,27 @@ class Downloader(private val activity: Activity, private val current: () -> WebV
               x.open('GET', ${JSONObject.quote(request.url)});
               x.responseType = 'blob';
               x.onload = function () {
-                var r = new FileReader();
-                r.onloadend = function () {
-                  var s = String(r.result);
-                  $BRIDGE.save(
-                    ${JSONObject.quote(nonce)},
-                    s.substring(s.indexOf(',') + 1),
-                    x.response.type || ${JSONObject.quote(request.mimeType ?: "application/octet-stream")},
-                    ${JSONObject.quote(name)}
-                  );
-                };
-                r.readAsDataURL(x.response);
+                var blob = x.response;
+                var id = ${JSONObject.quote(nonce)};
+                var step = 1048576;
+                var offset = 0;
+                if (!$BRIDGE.begin(
+                  id,
+                  blob.type || ${JSONObject.quote(request.mimeType ?: "application/octet-stream")},
+                  ${JSONObject.quote(name)}
+                )) return;
+                function next() {
+                  if (offset >= blob.size) { $BRIDGE.end(id); return; }
+                  var r = new FileReader();
+                  r.onload = function () {
+                    var s = String(r.result);
+                    offset += step;
+                    if ($BRIDGE.chunk(id, s.substring(s.indexOf(',') + 1))) setTimeout(next, 0);
+                  };
+                  r.onerror = function () { $BRIDGE.fail(id); };
+                  r.readAsDataURL(blob.slice(offset, offset + step));
+                }
+                next();
               };
               x.onerror = function () { $BRIDGE.fail(${JSONObject.quote(nonce)}); };
               x.send();
@@ -228,18 +266,82 @@ class Downloader(private val activity: Activity, private val current: () -> WebV
 
     private inner class Bridge {
         @JavascriptInterface
-        fun save(nonce: String, base64: String, mime: String, name: String) {
-            if (!nonces.remove(nonce)) return
-            try {
-                write(name, mime, Base64.decode(base64, Base64.DEFAULT))
+        fun begin(nonce: String, mime: String, name: String): Boolean {
+            if (!nonces.remove(nonce)) return false
+            return try {
+                blobs[nonce] = createBlob(name, mime)
+                true
             } catch (e: Exception) {
                 toast("No se pudo guardar el archivo")
+                false
             }
+        }
+
+        @JavascriptInterface
+        fun chunk(nonce: String, base64: String): Boolean {
+            val blob = blobs[nonce] ?: return false
+            return try {
+                blob.stream.write(Base64.decode(base64, Base64.DEFAULT))
+                true
+            } catch (e: Exception) {
+                closeBlob(nonce, false)
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun end(nonce: String) {
+            closeBlob(nonce, true)
         }
 
         @JavascriptInterface
         fun fail(nonce: String) {
             if (nonces.remove(nonce)) toast("No se pudo descargar el archivo")
+            closeBlob(nonce, false)
+        }
+    }
+
+    private fun createBlob(name: String, mime: String): Blob {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = activity.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException()
+            val stream = resolver.openOutputStream(uri) ?: throw IllegalStateException()
+            return Blob(name, stream) { success ->
+                if (success) {
+                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                } else {
+                    resolver.delete(uri, null, null)
+                }
+            }
+        }
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        dir.mkdirs()
+        val file = uniqueFile(dir, name)
+        return Blob(name, file.outputStream()) { success ->
+            if (success) {
+                MediaScannerConnection.scanFile(activity, arrayOf(file.absolutePath), arrayOf(mime), null)
+            } else {
+                file.delete()
+            }
+        }
+    }
+
+    private fun closeBlob(nonce: String, success: Boolean) {
+        val blob = blobs.remove(nonce) ?: return
+        try {
+            blob.stream.close()
+            blob.finish(success)
+            toast(if (success) "Guardado en Descargas: ${blob.name}" else "No se pudo guardar el archivo")
+        } catch (e: Exception) {
+            toast("No se pudo guardar el archivo")
         }
     }
 
