@@ -99,7 +99,29 @@ button {
 .grid::-webkit-scrollbar {
   display: none;
 }
-.grid a {
+.favorites {
+  width: 100%;
+  margin-top: 30px;
+}
+.favorites[hidden] {
+  display: none;
+}
+h2 {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.favgrid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 342px;
+  margin: 0 auto;
+  gap: 18px;
+}
+.grid a, .favgrid a {
   flex: 0 0 auto;
   width: 72px;
   display: flex;
@@ -117,18 +139,18 @@ button {
 .grid a:last-child {
   margin-right: auto;
 }
-.grid i img {
+.grid i img, .favgrid i img {
   width: 34px;
   height: 34px;
   border-radius: 9px;
 }
-.grid a span {
+.grid a span, .favgrid a span {
   max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.grid i {
+.grid i, .favgrid i {
   width: 54px;
   height: 54px;
   border-radius: 17px;
@@ -140,16 +162,6 @@ button {
   font-size: 18px;
   font-weight: 700;
   color: var(--accent);
-}
-.grid a.pinned i {
-  position: relative;
-}
-.grid a.pinned i::after {
-  content: "\2726";
-  position: absolute;
-  top: 3px;
-  right: 5px;
-  font-size: 10px;
 }
 .engine {
   margin: 40px 0 24px;
@@ -176,6 +188,11 @@ button {
   </form>
 
   <nav class="grid" id="grid"></nav>
+
+  <section class="favorites" id="favorites" hidden>
+    <h2>Favoritos ✦</h2>
+    <nav class="favgrid" id="favgrid"></nav>
+  </section>
 
   <p class="engine" id="engine"></p>
 </main>
@@ -206,7 +223,6 @@ button {
   function tile(site) {
     var a = document.createElement("a");
     a.href = site.url;
-    if (site.pinned) a.className = "pinned";
     var box = document.createElement("i");
     var img = document.createElement("img");
     img.alt = "";
@@ -227,7 +243,7 @@ button {
     var covered = [];
     pinned.forEach(function (item) {
       var parsed = new URL(item.url);
-      favorites.push({ host: parsed.hostname, name: item.name, url: item.url, pinned: true });
+      favorites.push({ host: parsed.hostname, name: item.name, url: item.url });
       if (parsed.pathname === "/" && !parsed.search && !parsed.hash) covered.push(bare(parsed.hostname));
     });
     var others = defaults.concat(hosts.map(function (host) {
@@ -236,9 +252,15 @@ button {
       return covered.indexOf(bare(site.host)) < 0;
     });
     grid.textContent = "";
-    favorites.concat(others).forEach(function (site) {
+    others.forEach(function (site) {
       grid.appendChild(tile(site));
     });
+    var favgrid = document.getElementById("favgrid");
+    favgrid.textContent = "";
+    favorites.forEach(function (site) {
+      favgrid.appendChild(tile(site));
+    });
+    document.getElementById("favorites").hidden = favorites.length === 0;
   }
 
   window.setSites = function (hosts, pinned) {
