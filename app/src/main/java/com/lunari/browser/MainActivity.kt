@@ -74,6 +74,9 @@ class MainActivity : Activity() {
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var barHandle: FrameLayout
+    private lateinit var findBar: FindBar
+    private var topBarBeforeFind = View.VISIBLE
+    private var bottomBarBeforeFind = View.VISIBLE
 
     private lateinit var downloader: Downloader
 
@@ -142,6 +145,7 @@ class MainActivity : Activity() {
     private fun updateYoutubeMode(url: String?) {
         val youtube = isYoutube(url)
         if (youtube == inYoutube) return
+        findBar.close()
         inYoutube = youtube
         barHandle.visibility = if (youtube) View.VISIBLE else View.GONE
         setBars(!youtube)
@@ -334,6 +338,12 @@ class MainActivity : Activity() {
         root.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
         topBar = top
 
+        findBar = FindBar(this) {
+            topBar.visibility = topBarBeforeFind
+            bottomBar.visibility = bottomBarBeforeFind
+        }
+        root.addView(findBar, LinearLayout.LayoutParams(MATCH, WRAP))
+
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
@@ -342,7 +352,10 @@ class MainActivity : Activity() {
 
         barHandle = FrameLayout(this).apply {
             visibility = View.GONE
-            setOnClickListener { setBars(topBar.visibility != View.VISIBLE) }
+            setOnClickListener {
+                findBar.close()
+                setBars(topBar.visibility != View.VISIBLE)
+            }
             val pill = View(context).apply {
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#99808080"))
@@ -415,7 +428,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openFind() {
+        findBar.close()
+        topBarBeforeFind = topBar.visibility
+        bottomBarBeforeFind = bottomBar.visibility
+        setBars(false)
+        findBar.open(webView)
+    }
+
     private fun selectTab(tab: Tab) {
+        findBar.close()
         if (::webView.isInitialized) webFrame.removeView(webView)
         webFrame.addView(tab.view, 0, FrameLayout.LayoutParams(MATCH, MATCH))
         webView = tab.view
@@ -626,6 +648,7 @@ class MainActivity : Activity() {
                     }
                 }
                 if (view !== webView) return
+                findBar.close()
                 blockedCount.set(0)
                 updateShield()
                 pageHost = Uri.parse(url ?: "").host
@@ -854,7 +877,8 @@ class MainActivity : Activity() {
                 MainMenu.Item(
                     MainMenu.Icon.STAR,
                     if (isPinned) "Quitar de favoritos" else "Agregar a favoritos"
-                ) { togglePin() }
+                ) { togglePin() },
+                MainMenu.Item(MainMenu.Icon.SEARCH, "Buscar en la página") { openFind() }
             ),
             listOf(
                 MainMenu.Item(MainMenu.Icon.SHIELD, "Bloqueador en este sitio", !AdBlocker.isAllowed(siteHost)) {
@@ -981,6 +1005,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             customView != null -> hideCustomView()
+            findBar.isOpen -> findBar.close()
             webView.canGoBack() -> webView.goBack()
             tabs.size > 1 -> tabOf(webView)?.let { closeTab(it) }
             else -> super.onBackPressed()
