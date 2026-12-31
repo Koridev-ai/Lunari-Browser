@@ -54,7 +54,8 @@ object NavGuard {
         "dropboxusercontent.com",
         "1drv.ms",
         "gofile.io",
-        "pixeldrain.com"
+        "pixeldrain.com",
+        "ranoz.gg"
     )
 
     private val TRUSTED_PATH = Regex(
