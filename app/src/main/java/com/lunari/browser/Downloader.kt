@@ -42,7 +42,7 @@ class Downloader(private val activity: Activity, private val current: () -> WebV
     private val blobs = ConcurrentHashMap<String, Blob>()
 
     private class Blob(val name: String, val stream: OutputStream, val finish: (Boolean) -> Unit)
-    private var pending: Pending? = null
+    private var pending: (() -> Unit)? = null
     private var askedNotifications = false
 
     fun attach(view: WebView) {
@@ -52,21 +52,25 @@ class Downloader(private val activity: Activity, private val current: () -> WebV
     fun enqueue(url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?) {
         if (url.isNullOrBlank()) return
         val request = Pending(url, userAgent, contentDisposition, mimeType)
+        withStorage { run(request) }
+    }
+
+    fun withStorage(action: () -> Unit) {
         if (!hasStorageAccess()) {
-            pending = request
+            pending = action
             requestPermissions()
             return
         }
         askNotificationsOnce()
-        run(request)
+        action()
     }
 
     fun onPermissionResult(requestCode: Int) {
         if (requestCode != REQUEST_CODE) return
-        val request = pending ?: return
+        val action = pending ?: return
         pending = null
         if (hasStorageAccess()) {
-            run(request)
+            action()
         } else {
             toast("Permiso de almacenamiento denegado")
         }
