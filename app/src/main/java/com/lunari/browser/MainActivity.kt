@@ -928,6 +928,14 @@ class MainActivity : Activity() {
     private fun showMenu() {
         val siteHost = webView.url?.let { Uri.parse(it).host }
         val isPinned = webView.url?.let { SiteStore.pinnedName(this, it) } != null
+        val megaUrl = webView.url?.takeIf { MegaApi.parse(it) != null }
+        val megaItems = listOfNotNull(
+            megaUrl?.let { url ->
+                MainMenu.Item(MainMenu.Icon.DOWNLOAD, "Descargar carpeta de MEGA") {
+                    MegaFolder.confirm(this, url, downloader)
+                }
+            }
+        )
         val groups = listOf(
             listOf(
                 MainMenu.Item(MainMenu.Icon.NEW_TAB, "Nueva pestaña") { openNewTab() },
@@ -952,7 +960,8 @@ class MainActivity : Activity() {
                 MainMenu.Item(MainMenu.Icon.MOON, "YouTube oscuro", YoutubeTheme.enabled(this)) { toggleYoutubeDark() },
                 MainMenu.Item(MainMenu.Icon.PALETTE, "Color del icono") { showIconPicker() }
             )
-        )
+        ).toMutableList()
+        if (megaItems.isNotEmpty()) groups.add(0, megaItems)
         MainMenu.show(this, root, groups)
     }
 
