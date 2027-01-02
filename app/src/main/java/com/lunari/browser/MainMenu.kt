@@ -23,7 +23,7 @@ import android.widget.TextView
 
 object MainMenu {
 
-    enum class Icon { NEW_TAB, TABS, HOME, STAR, SHIELD, BLOCK, SKIP, MOON, PALETTE, CHECKED, UNCHECKED, SEARCH, UP, DOWN, CLOSE }
+    enum class Icon { NEW_TAB, TABS, HOME, STAR, SHIELD, BLOCK, SKIP, MOON, PALETTE, CHECKED, UNCHECKED, SEARCH, UP, DOWN, CLOSE, DOWNLOAD }
 
     class Item(
         val icon: Icon,
@@ -191,6 +191,11 @@ object MainMenu {
                 }
                 Icon.UP -> path.shape(false, 6f, 15f, 12f, 9f, 18f, 15f)
                 Icon.DOWN -> path.shape(false, 6f, 9f, 12f, 15f, 18f, 9f)
+                Icon.DOWNLOAD -> {
+                    path.line(12f, 4f, 12f, 15f)
+                    path.shape(false, 7f, 10f, 12f, 15f, 17f, 10f)
+                    path.line(5f, 20f, 19f, 20f)
+                }
                 Icon.CLOSE -> {
                     path.line(6f, 6f, 18f, 18f)
                     path.line(18f, 6f, 6f, 18f)
