@@ -13,13 +13,13 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.Toast
 import org.json.JSONArray
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
@@ -28,8 +28,18 @@ import java.util.zip.ZipOutputStream
 object ImageZip {
 
     private const val MAX_IMAGES = 600
-    private const val MAX_BYTES = 40 * 1024 * 1024
+    private const val MAX_BYTES = 2L * 1024 * 1024 * 1024
     private const val MIN_BYTES = 1024
+    private val VIDEO_PATH = Regex("\\.(mp4|webm|m4v|mov|ogv|m3u8)$", RegexOption.IGNORE_CASE)
+    private val sniffed = WeakHashMap<WebView, ConcurrentHashMap<String, String>>()
+
+    fun mediaFor(view: WebView): ConcurrentHashMap<String, String> =
+        sniffed.getOrPut(view) { ConcurrentHashMap() }
+
+    fun sniff(media: ConcurrentHashMap<String, String>, url: Uri, referer: String?) {
+        val path = url.path ?: return
+        if (media.size < MAX_IMAGES && VIDEO_PATH.containsMatchIn(path)) media[url.toString()] = referer ?: ""
+    }
 
     private val SCRIPT = """
         (function () {
@@ -67,6 +77,21 @@ object ImageZip {
           document.querySelectorAll('a[href]').forEach(function (a) {
             if (file.test(a.href)) add(a.href);
           });
+          var video = /\.(mp4|webm|m4v|mov|ogv|m3u8)(\?|#|$)/i;
+          document.querySelectorAll('video, video source').forEach(function (v) {
+            add(v.currentSrc);
+            add(v.getAttribute('src'));
+            add(v.getAttribute('data-src'));
+          });
+          document.querySelectorAll('a[href]').forEach(function (a) {
+            if (video.test(a.href)) add(a.href);
+          });
+          document.querySelectorAll('meta[property^="og:video"]').forEach(function (m) {
+            if (video.test(m.content)) add(m.content);
+          });
+          performance.getEntriesByType('resource').forEach(function (r) {
+            if (video.test(r.name)) add(r.name);
+          });
           document.querySelectorAll('video[poster]').forEach(function (v) { add(v.poster); });
           document.querySelectorAll('body *').forEach(function (el) {
             var bg = getComputedStyle(el).backgroundImage;
@@ -82,23 +107,24 @@ object ImageZip {
     fun start(activity: Activity, view: WebView, downloader: Downloader) {
         val page = view.url
         if (page == null || !(page.startsWith("http://") || page.startsWith("https://"))) {
-            toast(activity, "Abre una página con imágenes")
+            toast(activity, "Abre una página con fotos o videos")
             return
         }
         val agent = view.settings.userAgentString
         val title = view.title
         view.evaluateJavascript(SCRIPT) { result ->
             if (activity.isFinishing) return@evaluateJavascript
-            val urls = parse(result)
+            val referers = HashMap(mediaFor(view))
+            val urls = (parse(result) + referers.keys).distinct()
             if (urls.isEmpty()) {
-                toast(activity, "No se encontraron imágenes")
+                toast(activity, "No se encontraron fotos ni videos")
                 return@evaluateJavascript
             }
             AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Descargar imágenes ✦")
-                .setMessage("Se encontraron ${urls.size} imágenes. ¿Guardarlas en un ZIP?")
+                .setTitle("Descargar fotos y videos ✦")
+                .setMessage("Se encontraron ${urls.size} archivos. ¿Guardarlos en un ZIP?")
                 .setPositiveButton("Descargar") { _, _ ->
-                    downloader.withStorage { download(activity, urls, page, agent, zipName(title, page)) }
+                    downloader.withStorage { download(activity, urls, referers, page, agent, zipName(title, page)) }
                 }
                 .setNegativeButton("Cancelar", null)
                 .show()
@@ -118,10 +144,17 @@ object ImageZip {
         return "$clean ${System.currentTimeMillis() / 1000}.zip"
     }
 
-    private fun download(activity: Activity, urls: List<String>, page: String, agent: String, name: String) {
+    private fun download(
+        activity: Activity,
+        urls: List<String>,
+        referers: Map<String, String>,
+        page: String,
+        agent: String,
+        name: String
+    ) {
         val cancelled = AtomicBoolean(false)
         val dialog = AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Descargando imágenes")
+            .setTitle("Descargando archivos")
             .setMessage("0 / ${urls.size}")
             .setCancelable(false)
             .setNegativeButton("Cancelar") { _, _ -> cancelled.set(true) }
@@ -166,17 +199,18 @@ object ImageZip {
                     zip.setLevel(Deflater.NO_COMPRESSION)
                     for ((index, url) in urls.withIndex()) {
                         if (cancelled.get()) break
-                        val bytes = try {
-                            fetch(url, page, agent)
-                        } catch (e: Exception) {
-                            null
-                        }
-                        val extension = bytes?.let { extensionOf(it) }
-                        if (bytes != null && extension != null) {
-                            saved++
-                            zip.putNextEntry(ZipEntry("imagen_%03d.%s".format(saved, extension)))
-                            zip.write(bytes)
-                            zip.closeEntry()
+                        val temp = File.createTempFile("zip", null, app.cacheDir)
+                        try {
+                            val referer = referers[url]?.takeIf { it.isNotEmpty() } ?: page
+                            val extension = fetch(url, referer, agent, temp, cancelled)
+                            if (extension != null && !cancelled.get()) {
+                                saved++
+                                zip.putNextEntry(ZipEntry("archivo_%03d.%s".format(saved, extension)))
+                                temp.inputStream().use { it.copyTo(zip) }
+                                zip.closeEntry()
+                            }
+                        } finally {
+                            temp.delete()
                         }
                         activity.runOnUiThread {
                             if (dialog.isShowing) dialog.setMessage("${index + 1} / ${urls.size}")
@@ -212,47 +246,114 @@ object ImageZip {
         }.start()
     }
 
-    private fun fetch(url: String, page: String, agent: String): ByteArray? {
+    private fun fetch(
+        url: String,
+        referer: String,
+        agent: String,
+        target: File,
+        cancelled: AtomicBoolean
+    ): String? = try {
         if (url.startsWith("data:")) {
             val comma = url.indexOf(',')
-            if (comma < 0) return null
             val payload = url.substring(comma + 1)
             val bytes = if (url.substring(0, comma).endsWith(";base64")) {
                 Base64.decode(payload, Base64.DEFAULT)
             } else {
                 URLDecoder.decode(payload.replace("+", "%2B"), "UTF-8").toByteArray()
             }
-            return bytes.takeIf { it.size >= MIN_BYTES }
+            target.writeBytes(bytes)
+        } else {
+            target.outputStream().use { save(url, referer, agent, it, cancelled) }
         }
+        val head = headOf(target)
+        when {
+            head.startsWith("#EXTM3U") -> stream(url, referer, agent, target, cancelled)
+            target.length() < MIN_BYTES -> null
+            else -> extensionOf(head)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun save(url: String, referer: String, agent: String, out: OutputStream, cancelled: AtomicBoolean) {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 15000
-            connection.readTimeout = 20000
+            connection.readTimeout = 30000
             connection.setRequestProperty("User-Agent", agent)
-            connection.setRequestProperty("Referer", page)
-            connection.setRequestProperty("Accept", "image/*,*/*;q=0.8")
+            connection.setRequestProperty("Referer", referer)
+            connection.setRequestProperty("Accept", "*/*")
             CookieManager.getInstance().getCookie(url)?.let { connection.setRequestProperty("Cookie", it) }
-            if (connection.responseCode !in 200..299) return null
-            return connection.inputStream.use { read(it) }
+            check(connection.responseCode in 200..299)
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(65536)
+                var total = 0L
+                while (true) {
+                    check(!cancelled.get())
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    check(total <= MAX_BYTES)
+                    out.write(buffer, 0, count)
+                }
+            }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun read(input: InputStream): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(16384)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            out.write(buffer, 0, count)
-            if (out.size() > MAX_BYTES) return null
+    private fun stream(
+        url: String,
+        referer: String,
+        agent: String,
+        target: File,
+        cancelled: AtomicBoolean
+    ): String? {
+        var base = url
+        var lines = target.readLines().map { it.trim() }
+        if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
+            if (lines.any { it.startsWith("#EXT-X-MEDIA:") && it.contains("TYPE=AUDIO") && it.contains("URI=") }) {
+                return null
+            }
+            val bandwidth = Regex("[:,]BANDWIDTH=(\\d+)")
+            var best: String? = null
+            var top = -1L
+            lines.forEachIndexed { index, line ->
+                if (!line.startsWith("#EXT-X-STREAM-INF")) return@forEachIndexed
+                val value = bandwidth.find(line)?.groupValues?.get(1)?.toLong() ?: 0L
+                val next = lines.drop(index + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                if (next != null && value > top) {
+                    top = value
+                    best = next
+                }
+            }
+            base = URL(URL(base), best ?: return null).toString()
+            target.outputStream().use { save(base, referer, agent, it, cancelled) }
+            lines = target.readLines().map { it.trim() }
         }
-        return out.toByteArray().takeIf { it.size >= MIN_BYTES }
+        val encrypted = lines.any { it.startsWith("#EXT-X-KEY") && !it.contains("METHOD=NONE") }
+        val ranged = lines.any { it.contains("BYTERANGE") }
+        if (encrypted || ranged || "#EXT-X-ENDLIST" !in lines) return null
+        val map = lines.firstOrNull { it.startsWith("#EXT-X-MAP") }
+            ?.let { Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        val parts = listOfNotNull(map) + lines.filter { it.isNotEmpty() && !it.startsWith("#") }
+        if (parts.isEmpty()) return null
+        target.outputStream().use { out ->
+            parts.forEach {
+                save(URL(URL(base), it).toString(), referer, agent, out, cancelled)
+                check(target.length() <= MAX_BYTES)
+            }
+        }
+        return if (map != null) "mp4" else "ts"
     }
 
-    private fun extensionOf(bytes: ByteArray): String? {
-        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.ISO_8859_1)
+    private fun headOf(file: File): String = file.inputStream().use { input ->
+        val buffer = ByteArray(256)
+        val count = input.read(buffer)
+        if (count <= 0) "" else String(buffer, 0, count, Charsets.ISO_8859_1)
+    }
+
+    private fun extensionOf(head: String): String? {
         return when {
             head.startsWith("\u00FF\u00D8\u00FF") -> "jpg"
             head.startsWith("\u0089PNG") -> "png"
@@ -261,6 +362,9 @@ object ImageZip {
             head.startsWith("BM") -> "bmp"
             head.length >= 12 && head.substring(4, 8) == "ftyp" &&
                 (head.substring(8, 12) == "avif" || head.substring(8, 12) == "avis") -> "avif"
+            head.length >= 12 && head.substring(4, 8) == "ftyp" -> "mp4"
+            head.startsWith("\u001AE\u00DF\u00A3") -> "webm"
+            head.startsWith("OggS") -> "ogv"
             head.contains("<svg") -> "svg"
             else -> null
         }
