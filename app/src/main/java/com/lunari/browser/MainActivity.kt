@@ -947,7 +947,10 @@ class MainActivity : Activity() {
                     MainMenu.Icon.STAR,
                     if (isPinned) "Quitar de favoritos" else "Agregar a favoritos"
                 ) { togglePin() },
-                MainMenu.Item(MainMenu.Icon.SEARCH, "Buscar en la página") { openFind() }
+                MainMenu.Item(MainMenu.Icon.SEARCH, "Buscar en la página") { openFind() },
+                MainMenu.Item(MainMenu.Icon.DOWNLOAD, "Descargar imágenes (ZIP)") {
+                    ImageZip.start(this, webView, downloader)
+                }
             ),
             listOf(
                 MainMenu.Item(MainMenu.Icon.SHIELD, "Bloqueador en este sitio", !AdBlocker.isAllowed(siteHost)) {
