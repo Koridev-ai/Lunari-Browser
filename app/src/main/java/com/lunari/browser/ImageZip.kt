@@ -2,7 +2,10 @@ package com.lunari.browser
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -30,15 +33,18 @@ object ImageZip {
     private const val MAX_IMAGES = 600
     private const val MAX_BYTES = 2L * 1024 * 1024 * 1024
     private const val MIN_BYTES = 1024
+    private val VIDEO_TYPES = setOf("mp4", "webm", "ogv", "ts")
     private val VIDEO_PATH = Regex("\\.(mp4|webm|m4v|mov|ogv|m3u8)$", RegexOption.IGNORE_CASE)
     private val sniffed = WeakHashMap<WebView, ConcurrentHashMap<String, String>>()
 
     fun mediaFor(view: WebView): ConcurrentHashMap<String, String> =
         sniffed.getOrPut(view) { ConcurrentHashMap() }
 
-    fun sniff(media: ConcurrentHashMap<String, String>, url: Uri, referer: String?) {
-        val path = url.path ?: return
-        if (media.size < MAX_IMAGES && VIDEO_PATH.containsMatchIn(path)) media[url.toString()] = referer ?: ""
+    fun sniff(media: ConcurrentHashMap<String, String>, url: Uri, headers: Map<String, String>) {
+        if (url.scheme != "http" && url.scheme != "https") return
+        val ranged = headers.keys.any { it.equals("Range", ignoreCase = true) }
+        val named = VIDEO_PATH.containsMatchIn(url.path ?: "")
+        if (media.size < MAX_IMAGES && (ranged || named)) media[url.toString()] = headers["Referer"] ?: ""
     }
 
     private val SCRIPT = """
@@ -163,6 +169,8 @@ object ImageZip {
 
         Thread {
             var saved = 0
+            var videos = 0
+            val failures = mutableListOf<String>()
             var discard: (() -> Unit)? = null
             var success = false
             try {
@@ -202,8 +210,16 @@ object ImageZip {
                         val temp = File.createTempFile("zip", null, app.cacheDir)
                         try {
                             val referer = referers[url]?.takeIf { it.isNotEmpty() } ?: page
-                            val extension = fetch(url, referer, agent, temp, cancelled)
+                            val extension = try {
+                                fetch(url, referer, agent, temp, cancelled)
+                            } catch (e: Exception) {
+                                val host = Uri.parse(url).host ?: "datos"
+                                val file = Uri.parse(url).lastPathSegment?.takeLast(30) ?: ""
+                                failures.add("$host $file: ${e.message ?: e.javaClass.simpleName}")
+                                null
+                            }
                             if (extension != null && !cancelled.get()) {
+                                if (extension in VIDEO_TYPES) videos++
                                 saved++
                                 zip.putNextEntry(ZipEntry("archivo_%03d.%s".format(saved, extension)))
                                 temp.inputStream().use { it.copyTo(zip) }
@@ -234,16 +250,32 @@ object ImageZip {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 if (dialog.isShowing) dialog.dismiss()
-                toast(
-                    activity,
-                    when {
-                        success -> "Guardado en Descargas: $name ($saved de ${urls.size})"
-                        cancelled.get() -> "Descarga cancelada"
-                        else -> "No se pudo crear el ZIP"
-                    }
-                )
+                if (cancelled.get()) {
+                    toast(activity, "Descarga cancelada")
+                    return@runOnUiThread
+                }
+                val summary = if (success) {
+                    "Guardado en Descargas: $name\nArchivos: $saved (videos: $videos)"
+                } else {
+                    "No se pudo crear el ZIP"
+                }
+                report(activity, summary, failures)
             }
         }.start()
+    }
+
+    private fun report(activity: Activity, summary: String, failures: List<String>) {
+        val detail = if (failures.isEmpty()) "" else "\n\nFallaron ${failures.size}:\n" + failures.take(15).joinToString("\n")
+        val text = summary + detail
+        AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Resultado")
+            .setMessage(text)
+            .setPositiveButton("Cerrar", null)
+            .setNeutralButton("Copiar") { _, _ ->
+                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Lunari", text))
+            }
+            .show()
     }
 
     private fun fetch(
@@ -252,7 +284,7 @@ object ImageZip {
         agent: String,
         target: File,
         cancelled: AtomicBoolean
-    ): String? = try {
+    ): String? {
         if (url.startsWith("data:")) {
             val comma = url.indexOf(',')
             val payload = url.substring(comma + 1)
@@ -266,13 +298,11 @@ object ImageZip {
             target.outputStream().use { save(url, referer, agent, it, cancelled) }
         }
         val head = headOf(target)
-        when {
+        return when {
             head.startsWith("#EXTM3U") -> stream(url, referer, agent, target, cancelled)
             target.length() < MIN_BYTES -> null
-            else -> extensionOf(head)
+            else -> extensionOf(head) ?: error("formato no reconocido")
         }
-    } catch (e: Exception) {
-        null
     }
 
     private fun save(url: String, referer: String, agent: String, out: OutputStream, cancelled: AtomicBoolean) {
@@ -284,7 +314,8 @@ object ImageZip {
             connection.setRequestProperty("Referer", referer)
             connection.setRequestProperty("Accept", "*/*")
             CookieManager.getInstance().getCookie(url)?.let { connection.setRequestProperty("Cookie", it) }
-            check(connection.responseCode in 200..299)
+            val code = connection.responseCode
+            check(code in 200..299) { "error HTTP $code" }
             connection.inputStream.use { input ->
                 val buffer = ByteArray(65536)
                 var total = 0L
@@ -308,12 +339,12 @@ object ImageZip {
         agent: String,
         target: File,
         cancelled: AtomicBoolean
-    ): String? {
+    ): String {
         var base = url
         var lines = target.readLines().map { it.trim() }
         if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
             if (lines.any { it.startsWith("#EXT-X-MEDIA:") && it.contains("TYPE=AUDIO") && it.contains("URI=") }) {
-                return null
+                error("HLS con audio separado")
             }
             val bandwidth = Regex("[:,]BANDWIDTH=(\\d+)")
             var best: String? = null
@@ -327,17 +358,19 @@ object ImageZip {
                     best = next
                 }
             }
-            base = URL(URL(base), best ?: return null).toString()
+            base = URL(URL(base), best ?: error("HLS sin calidades")).toString()
             target.outputStream().use { save(base, referer, agent, it, cancelled) }
             lines = target.readLines().map { it.trim() }
         }
         val encrypted = lines.any { it.startsWith("#EXT-X-KEY") && !it.contains("METHOD=NONE") }
         val ranged = lines.any { it.contains("BYTERANGE") }
-        if (encrypted || ranged || "#EXT-X-ENDLIST" !in lines) return null
+        check(!encrypted) { "HLS cifrado" }
+        check(!ranged) { "HLS por rangos no compatible" }
+        check("#EXT-X-ENDLIST" in lines) { "transmisión en vivo" }
         val map = lines.firstOrNull { it.startsWith("#EXT-X-MAP") }
             ?.let { Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
         val parts = listOfNotNull(map) + lines.filter { it.isNotEmpty() && !it.startsWith("#") }
-        if (parts.isEmpty()) return null
+        check(parts.isNotEmpty()) { "HLS vacío" }
         target.outputStream().use { out ->
             parts.forEach {
                 save(URL(URL(base), it).toString(), referer, agent, out, cancelled)
