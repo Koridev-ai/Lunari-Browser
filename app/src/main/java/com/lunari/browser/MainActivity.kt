@@ -641,7 +641,7 @@ class MainActivity : Activity() {
                     handler.post { updateShield() }
                     return AdBlocker.emptyResponse(request.url)
                 }
-                ImageZip.sniff(media, request.url, request.requestHeaders["Referer"])
+                ImageZip.sniff(media, request.url, request.requestHeaders)
                 return null
             }
 
