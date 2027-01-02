@@ -627,6 +627,8 @@ class MainActivity : Activity() {
             downloader.enqueue(url, userAgent, contentDisposition, mimeType)
         }
 
+        val media = ImageZip.mediaFor(wv)
+
         wv.webViewClient = object : WebViewClient() {
 
             override fun shouldInterceptRequest(
@@ -639,6 +641,7 @@ class MainActivity : Activity() {
                     handler.post { updateShield() }
                     return AdBlocker.emptyResponse(request.url)
                 }
+                ImageZip.sniff(media, request.url, request.requestHeaders["Referer"])
                 return null
             }
 
@@ -700,6 +703,7 @@ class MainActivity : Activity() {
                     }
                 }
                 tab?.icon = null
+                media.clear()
                 if (view !== webView) return
                 findBar.close()
                 blockedCount.set(0)
@@ -948,7 +952,7 @@ class MainActivity : Activity() {
                     if (isPinned) "Quitar de favoritos" else "Agregar a favoritos"
                 ) { togglePin() },
                 MainMenu.Item(MainMenu.Icon.SEARCH, "Buscar en la página") { openFind() },
-                MainMenu.Item(MainMenu.Icon.DOWNLOAD, "Descargar imágenes (ZIP)") {
+                MainMenu.Item(MainMenu.Icon.DOWNLOAD, "Descargar fotos y videos (ZIP)") {
                     ImageZip.start(this, webView, downloader)
                 }
             ),
